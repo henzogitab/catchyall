@@ -21,7 +21,7 @@ provides=('cachyall')
 conflicts=('cachyall')
 replaces=('cachyall')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('ab87945a6fe48569abf545224e5f6552c9f13a6fa26793d665c2d76882c8015e')
 
 prepare() {
     cd "${pkgname}-${pkgver}"
