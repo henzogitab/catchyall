@@ -163,7 +163,7 @@ async function detectedMedia(tabId) {
  * site inside this one: what the browser sent for it is repeated as it was.
  */
 async function sendMedia(tab, url = tab.url, size = null, page = tab.url) {
-  const detected = await detectedMedia(tab.id);
+  const detected = await (url === tab.url ? describedMedia : detectedMedia)(tab.id);
   const title = await pageTitle(tab);
   const describe = async (address, request) => ({
     is_media: true,
@@ -504,6 +504,57 @@ async function inspectHlsManifest(url) {
   return null;
 }
 
+function bestFirst(a, b) {
+  const pa = a.priority || 9;
+  const pb = b.priority || 9;
+  if (pa !== pb) return pa - pb;
+  const ha = a.maxHeight || 0;
+  const hb = b.maxHeight || 0;
+  if (ha !== hb) return hb - ha;
+  return (b.durationSecs || 0) - (a.durationSecs || 0);
+}
+
+/** Quality and length of a stream, read from its index. */
+async function describeStream(item) {
+  const info = await inspectHlsManifest(item.url);
+  if (!info) return { inspected: true };
+  const { maxHeight, durationSecs } = info;
+  if (info.isMaster) {
+    const kind = maxHeight ? `HLS MASTER ${maxHeight}p` : "HLS MASTER";
+    return { inspected: true, kind, priority: 1, maxHeight };
+  }
+  const parts = ["HLS"];
+  if (maxHeight) parts.push(`${maxHeight}p`);
+  if (durationSecs) parts.push(formatDurationShort(durationSecs));
+  const priority = durationSecs && durationSecs < 15 ? 4 : 2;
+  return { inspected: true, kind: parts.join(" "), priority, maxHeight, durationSecs };
+}
+
+/**
+ * The media of a tab, best first. Sites can see the indexes of the streams being read, and some
+ * accept each address only once: it is done only when the user asks for them.
+ */
+async function describedMedia(tabId) {
+  const unknown = (await detectedMedia(tabId)).filter(
+    (m) => m.kind.startsWith("HLS") && !m.inspected
+  );
+  if (unknown.length > 0) {
+    const found = new Map(
+      await Promise.all(unknown.map(async (m) => [m.url, await describeStream(m)]))
+    );
+    mediaQueue = mediaQueue.then(async () => {
+      // Read again: the page may have been left, or have played something else
+      const list = await detectedMedia(tabId);
+      for (const item of list) Object.assign(item, found.get(item.url));
+      if (list.length > 0) {
+        await chrome.storage.session.set({ [tabMediaKey(tabId)]: list.sort(bestFirst) });
+      }
+    }).catch(() => {});
+    await mediaQueue;
+  }
+  return detectedMedia(tabId);
+}
+
 // One at a time: each update reads the list and writes it back
 let mediaQueue = Promise.resolve();
 function recordDetectedMedia(tabId, entry) {
@@ -521,15 +572,7 @@ async function addDetectedMedia(tabId, entry) {
   }
 
   list.unshift(entry);
-  list.sort((a, b) => {
-    const pa = a.priority || 9;
-    const pb = b.priority || 9;
-    if (pa !== pb) return pa - pb;
-    const ha = a.maxHeight || 0;
-    const hb = b.maxHeight || 0;
-    if (ha !== hb) return hb - ha;
-    return (b.durationSecs || 0) - (a.durationSecs || 0);
-  });
+  list.sort(bestFirst);
   if (list.length > 20) {
     list.length = 20;
   }
@@ -591,31 +634,8 @@ chrome.webRequest.onHeadersReceived.addListener(
     if (!match) return;
 
     (async () => {
-      let kind = match.kind;
-      let priority = match.priority;
-      let maxHeight = extractResolutionHint(details.url);
-      let durationSecs = null;
-
-      if (kind.startsWith("HLS")) {
-        const info = await inspectHlsManifest(details.url);
-        if (info) {
-          if (info.isMaster) {
-            kind = info.maxHeight ? `HLS MASTER ${info.maxHeight}p` : "HLS MASTER";
-            priority = 1;
-            maxHeight = info.maxHeight;
-          } else {
-            const parts = ["HLS"];
-            if (info.maxHeight) parts.push(`${info.maxHeight}p`);
-            if (info.durationSecs) parts.push(formatDurationShort(info.durationSecs));
-            kind = parts.join(" ");
-            priority = info.durationSecs && info.durationSecs < 15 ? 4 : 2;
-            maxHeight = info.maxHeight;
-            durationSecs = info.durationSecs;
-          }
-        } else if (maxHeight && kind === "HLS") {
-          kind = `HLS ${maxHeight}p`;
-        }
-      }
+      const maxHeight = extractResolutionHint(details.url);
+      const kind = match.kind === "HLS" && maxHeight ? `HLS ${maxHeight}p` : match.kind;
 
       let label = details.url;
       try {
@@ -627,9 +647,9 @@ chrome.webRequest.onHeadersReceived.addListener(
       await recordDetectedMedia(details.tabId, {
         url: details.url,
         kind,
-        priority,
+        priority: match.priority,
         maxHeight,
-        durationSecs,
+        durationSecs: null,
         size: match.size,
         label,
         request: sentHeaders && describeRequest(sentHeaders),
@@ -851,6 +871,7 @@ const POPUP_ACTIONS = {
       gallery: galleryUrl(tab.url)
     };
   },
+  media_details: ({ tab }) => describedMedia(tab.id),
   async media({ tab, url, size }) {
     await sendMedia(tab, url, size || null);
     return t("sentMedia");

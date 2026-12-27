@@ -97,7 +97,18 @@ function formatSize(bytes) {
     : ` · ${Math.round(bytes / 1024)} KB`;
 }
 
+/** Quality and length of the streams are read only now: a page with none has nothing to wait for. */
+async function showMedia(items, title) {
+  $("media").hidden = items.length === 0;
+  if (items.some((m) => m.kind.startsWith("HLS") && !m.inspected)) {
+    $("mediaList").textContent = t("checking");
+    items = await ask("media_details").catch(() => items);
+  }
+  renderMedia(items, title);
+}
+
 function renderMedia(items, title) {
+  $("mediaList").textContent = "";
   $("media").hidden = items.length === 0;
   for (const item of items) {
     const row = document.createElement("li");
@@ -160,7 +171,7 @@ async function renderPage() {
     if (!follow) showButton("followPage", t("followGallery"), "follow");
     $("page").hidden = false;
   }
-  renderMedia(media, title);
+  showMedia(media, title);
   if (hostMatches(host, "youtube.com")) {
     // The other links are menus and channels, each with thousands of videos
     const here = new URL(tab.url).searchParams.get("v");

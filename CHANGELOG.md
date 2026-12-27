@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Browser extension 1.3.11: it no longer asks sites anything by itself. Quality and length of the streams found in a page are read when its popup is opened, and not while browsing. Until then addresses valid only once are not used up either.
+
 ## 1.3.0 — 2026-12-26
 
 - **CachyAll is now called CatchyAll**: it catches every kind of download, and has a name of its own. Settings, unfinished downloads, followed links and the Vault are moved to the new name by themselves at the first start, and Vault files made before keep opening.
