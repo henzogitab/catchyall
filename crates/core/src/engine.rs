@@ -164,7 +164,7 @@ pub struct DownloadEngine {
 }
 
 /// Seconds since boot, suspend included: a laptop left asleep counts as unused.
-fn boot_time_secs() -> i64 {
+pub fn boot_time_secs() -> i64 {
     let mut ts = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,

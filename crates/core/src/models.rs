@@ -747,6 +747,16 @@ pub struct Settings {
     /// Lock the Vault session when the desktop session is locked.
     #[serde(default)]
     pub vault_lock_with_screen: bool,
+    /// Remove finished downloads from the list after this many minutes (0 = never).
+    /// The list is only in memory: closing the app always clears it.
+    #[serde(default)]
+    pub clear_completed_minutes: u32,
+    /// Clear it when the window is closed, with the app still in the tray.
+    #[serde(default)]
+    pub clear_completed_on_close: bool,
+    /// Clear it when the screen is locked or the computer suspended.
+    #[serde(default)]
+    pub clear_completed_on_lock: bool,
     /// Look for the checksum published next to a file and verify it.
     #[serde(default = "default_true")]
     pub auto_verify_checksum: bool,

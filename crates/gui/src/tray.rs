@@ -9,6 +9,8 @@ pub enum TrayCommand {
     PauseAll,
     ResumeAll,
     Quit,
+    /// Not a click: the screen has been locked, or the computer is being suspended.
+    UserAway,
 }
 
 pub struct CatchyAllTray {

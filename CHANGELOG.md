@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The list of completed downloads can clear itself: after some minutes, when the window is closed, or when the screen is locked or the computer suspended (Settings → Privacy). The notifications of those downloads are then not kept by the desktop either.
 - Browser extension 1.3.11: it no longer asks sites anything by itself. Quality and length of the streams found in a page are read when its popup is opened, and not while browsing. Until then addresses valid only once are not used up either.
 
 ## 1.3.0 — 2026-12-26

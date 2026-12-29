@@ -162,6 +162,15 @@ impl std::fmt::Display for AutoLockPreset {
     }
 }
 
+const CLEAR_COMPLETED_PRESETS: &[AutoLockPreset] = &[
+    AutoLockPreset(0),
+    AutoLockPreset(1),
+    AutoLockPreset(5),
+    AutoLockPreset(15),
+    AutoLockPreset(30),
+    AutoLockPreset(60),
+];
+
 const AUTO_LOCK_PRESETS: &[AutoLockPreset] = &[
     AutoLockPreset(0),
     AutoLockPreset(5),
@@ -687,6 +696,8 @@ struct SessionCompleted {
     dest_path: PathBuf,
     total_bytes: u64,
     checksum_verified: Option<bool>,
+    /// Seconds since boot.
+    finished_at: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -1176,6 +1187,10 @@ pub enum Message {
     PrivacySiteAdd,
     PrivacySiteRemove(String),
     VaultAutoLockSelected(AutoLockPreset),
+    ClearCompletedTick,
+    ClearCompletedAfterSelected(AutoLockPreset),
+    ClearCompletedOnCloseToggled(bool),
+    ClearCompletedOnLockToggled(bool),
     VaultLockWithScreenToggled(bool),
     PrivacyToggleReveal,
     VaultItemPasswordChanged(Uuid, String),
@@ -1311,10 +1326,15 @@ impl CatchyAllApp {
         let (daemon_tx, daemon_rx) = tokio::sync::mpsc::unbounded_channel();
         let (tray_tx, tray_rx) = tokio::sync::mpsc::unbounded_channel();
 
+        let (lock_tx, sleep_tx) = (tray_tx.clone(), tray_tx.clone());
         let tray_handle = spawn_kde_tray(tray_tx);
 
+        crate::desktop_bus::spawn_sleep_watcher(move || {
+            let _ = sleep_tx.send(TrayCommand::UserAway);
+        });
         let sock_for_lock = paths.socket_path.clone();
         crate::desktop_bus::spawn_screen_lock_watcher(move || {
+            let _ = lock_tx.send(TrayCommand::UserAway);
             if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -1350,6 +1370,9 @@ impl CatchyAllApp {
             vault_auto_lock_minutes: 0,
             privacy_rules: Vec::new(),
             vault_lock_with_screen: false,
+            clear_completed_minutes: 0,
+            clear_completed_on_close: false,
+            clear_completed_on_lock: false,
             auto_verify_checksum: true,
             vpn_only: false,
             vpn_interface: None,
@@ -1549,12 +1572,14 @@ impl CatchyAllApp {
 
         let close_sub = window::close_requests().map(Message::WindowCloseRequested);
 
+        let mut subs = vec![daemon_sub, tray_sub, close_sub];
         if self.clipboard_watch {
-            let clip_sub = time::every(Duration::from_millis(1200)).map(|_| Message::ClipboardTick);
-            Subscription::batch([daemon_sub, tray_sub, close_sub, clip_sub])
-        } else {
-            Subscription::batch([daemon_sub, tray_sub, close_sub])
+            subs.push(time::every(Duration::from_millis(1200)).map(|_| Message::ClipboardTick));
         }
+        if self.settings.clear_completed_minutes > 0 && !self.session_completed.is_empty() {
+            subs.push(time::every(Duration::from_secs(5)).map(|_| Message::ClearCompletedTick));
+        }
+        Subscription::batch(subs)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -1713,6 +1738,7 @@ impl CatchyAllApp {
                             dest_path: dest_path.clone(),
                             total_bytes,
                             checksum_verified,
+                            finished_at: catchyall_core::engine::boot_time_secs(),
                         },
                     );
                     let check_note = if checksum_verified == Some(true) {
@@ -1740,7 +1766,12 @@ impl CatchyAllApp {
                             check_note
                         )
                     };
-                    let _ = notify_rust::Notification::new()
+                    let mut notification = notify_rust::Notification::new();
+                    if self.clears_completed() {
+                        // The history of the notifications of the desktop would keep the names
+                        notification.hint(notify_rust::Hint::Transient(true));
+                    }
+                    let _ = notification
                         .summary(t(
                             "CatchyAll — Download completed",
                             "CatchyAll — Download completato",
@@ -1809,8 +1840,15 @@ impl CatchyAllApp {
                 DaemonEvent::ShuttingDown => iced::exit(),
             },
             Message::TrayCommandReceived(cmd) => match cmd {
+                TrayCommand::UserAway => {
+                    if self.settings.clear_completed_on_lock {
+                        self.session_completed.clear();
+                    }
+                    Task::none()
+                }
                 TrayCommand::ToggleWindow => {
                     if let Some(id) = self.window_id.take() {
+                        self.window_closed();
                         self.sync_tray_state();
                         window::close(id)
                     } else {
@@ -1833,6 +1871,7 @@ impl CatchyAllApp {
             Message::WindowCloseRequested(id) => {
                 if self.window_id == Some(id) {
                     self.window_id = None;
+                    self.window_closed();
                 }
                 self.sync_tray_state();
                 window::close(id)
@@ -2626,6 +2665,25 @@ impl CatchyAllApp {
                 let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or(path);
                 let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
                 Task::none()
+            }
+            Message::ClearCompletedTick => {
+                let max_age = i64::from(self.settings.clear_completed_minutes) * 60;
+                let now = catchyall_core::engine::boot_time_secs();
+                self.session_completed
+                    .retain(|item| now - item.finished_at < max_age);
+                Task::none()
+            }
+            Message::ClearCompletedAfterSelected(preset) => {
+                self.settings.clear_completed_minutes = preset.0;
+                self.save_current_settings()
+            }
+            Message::ClearCompletedOnCloseToggled(enabled) => {
+                self.settings.clear_completed_on_close = enabled;
+                self.save_current_settings()
+            }
+            Message::ClearCompletedOnLockToggled(enabled) => {
+                self.settings.clear_completed_on_lock = enabled;
+                self.save_current_settings()
             }
             Message::ClearSessionCompleted => {
                 self.session_completed.clear();
@@ -5065,7 +5123,10 @@ impl CatchyAllApp {
                                 .padding([6, 12]),
                         );
                 }
-                tab_body = tab_body.push(action_row).push(self.view_privacy_sites());
+                tab_body = tab_body
+                    .push(action_row)
+                    .push(self.view_privacy_sites())
+                    .push(self.view_privacy_completed());
 
                 if has_master {
                     tab_body = tab_body.push(
@@ -5626,6 +5687,18 @@ impl CatchyAllApp {
             .into()
     }
 
+    fn window_closed(&mut self) {
+        if self.settings.clear_completed_on_close {
+            self.session_completed.clear();
+        }
+    }
+
+    /// Does the user want the finished downloads forgotten without clicking?
+    fn clears_completed(&self) -> bool {
+        let s = &self.settings;
+        s.clear_completed_minutes > 0 || s.clear_completed_on_close || s.clear_completed_on_lock
+    }
+
     /// From now on, the files of `site` get this mode.
     fn set_privacy_rule(&mut self, site: String, mode: PrivacyMode) -> Task<Message> {
         if mode.uses_vault() && self.settings.privacy.master_salt.is_none() {
@@ -5684,6 +5757,57 @@ impl CatchyAllApp {
 
     fn vpn_auto_label(&self) -> String {
         t("Automatic", "Automatica").to_string()
+    }
+
+    /// When the list of the finished downloads is cleared, saved as soon as it is changed.
+    fn view_privacy_completed(&self) -> Element<'_, Message> {
+        let s = &self.settings;
+        container(
+            column![
+                text(t(
+                    "Clear the list of completed downloads by itself (the files stay where they are):",
+                    "Cancella da solo l'elenco dei download completati (i file restano dove sono):"
+                ))
+                .size(13),
+                row![
+                    text(t("After:", "Dopo:")).size(13),
+                    pick_list(
+                        CLEAR_COMPLETED_PRESETS,
+                        Some(AutoLockPreset(s.clear_completed_minutes)),
+                        Message::ClearCompletedAfterSelected
+                    )
+                    .padding([5, 10]),
+                    checkbox(
+                        t("When I close the window", "Quando chiudo la finestra"),
+                        s.clear_completed_on_close
+                    )
+                    .size(15)
+                    .on_toggle(Message::ClearCompletedOnCloseToggled),
+                    checkbox(
+                        t(
+                            "When the screen is locked or the computer suspended",
+                            "Quando blocco lo schermo o sospendo il computer"
+                        ),
+                        s.clear_completed_on_lock
+                    )
+                    .size(15)
+                    .on_toggle(Message::ClearCompletedOnLockToggled),
+                ]
+                .spacing(14)
+                .align_y(Alignment::Center),
+                text(t(
+                    "The list is never saved to disk: 'Quit' and shutting down always clear it. Cancelled downloads leave no trace.",
+                    "L'elenco non viene mai salvato su disco: 'Esci' e lo spegnimento lo cancellano sempre. I download annullati spariscono subito."
+                ))
+                .size(12)
+                .color(Color::from_rgb(0.6, 0.65, 0.72)),
+            ]
+            .spacing(8),
+        )
+        .padding(10)
+        .width(Length::Fill)
+        .style(card_style)
+        .into()
     }
 
     /// Sites with a mode of their own, saved as soon as they are changed.

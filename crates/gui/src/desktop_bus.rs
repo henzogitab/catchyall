@@ -42,15 +42,41 @@ pub fn spawn_taskbar_progress() -> mpsc::Sender<Option<i32>> {
 }
 
 /// Calls `on_lock` whenever the desktop session is locked. The thread sleeps on the bus socket.
-pub fn spawn_screen_lock_watcher(on_lock: impl Fn() + Send + 'static) {
+pub fn spawn_screen_lock_watcher(on_lock: impl Fn() + Send + Sync + 'static) {
     std::thread::spawn(move || {
         let Ok(conn) = Connection::new_session() else {
             return;
         };
-        let rule = MatchRule::new_signal("org.freedesktop.ScreenSaver", "ActiveChanged");
-        let watching = conn.add_match(rule, move |(active,): (bool,), _, _| {
-            if active {
-                on_lock();
+        let on_lock = std::sync::Arc::new(on_lock);
+        // The second one is that of GNOME
+        for interface in ["org.freedesktop.ScreenSaver", "org.gnome.ScreenSaver"] {
+            let rule = MatchRule::new_signal(interface, "ActiveChanged");
+            let on_lock = on_lock.clone();
+            let watching = conn.add_match(rule, move |(active,): (bool,), _, _| {
+                if active {
+                    on_lock();
+                }
+                true
+            });
+            if watching.is_err() {
+                return;
+            }
+        }
+        while conn.process(Duration::from_secs(3600)).is_ok() {}
+    });
+}
+
+/// Calls `on_sleep` when the computer is about to be suspended or hibernated.
+pub fn spawn_sleep_watcher(on_sleep: impl Fn() + Send + 'static) {
+    std::thread::spawn(move || {
+        let Ok(conn) = Connection::new_system() else {
+            return;
+        };
+        let mut rule = MatchRule::new_signal("org.freedesktop.login1.Manager", "PrepareForSleep");
+        rule.sender = Some("org.freedesktop.login1".into());
+        let watching = conn.add_match(rule, move |(going_to_sleep,): (bool,), _, _| {
+            if going_to_sleep {
+                on_sleep();
             }
             true
         });

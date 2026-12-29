@@ -11,7 +11,7 @@ A fast, lightweight, native Wayland download & media manager written in **Rust**
 - **Auto-retry with exponential backoff** (`1s → 3s → 6s`) on transient network/5xx errors, plus expired-link URL refresh without losing downloaded bytes.
 - **Separate partials directory**: `.part` files live in `~/.local/share/catchyall/partials/` and are moved atomically (or copied cross-device) to your destination folder only at 100% completion.
 - **Lex specialis folder routing**: set a generic **Catch-All** folder (`~/Downloads`) plus optional per-type overrides (**Video**, **Audio**, **ISO**, **Archives**, **Documents**) — leave any category empty to use Catch-All.
-- **Zero history on disk**: completed and cancelled downloads are immediately deleted from SQLite; only partial and queued downloads persist across reboots.
+- **Zero history on disk**: completed and cancelled downloads are immediately deleted from SQLite; only partial and queued downloads persist across reboots. The list on screen can clear itself after some minutes, when the window is closed, or when the screen is locked or the computer suspended.
 - **Checksum verification (SHA256 / MD5)**: optional hash check before finalizing downloads.
 - **Queue priority (`↑` / `↓`)**, **dynamic speed limiter**, **HTTP Proxy**, **hourly scheduler**, and **post-queue system actions** (*Suspend* / *Shutdown* via `systemd`) with automatic **sleep inhibition** while downloading.
 - **Debrid support (10 presets + Custom API editor)**: automatic filehoster unlocking for **Real-Debrid**, **AllDebrid**, **Premiumize.me**, **Debrid-Link**, **TorBox**, **Offcloud**, **World-Debrid**, **LinkSnappy**, **Mega-Debrid**, **Deepbrid**, plus a **Custom** API editor for any other Debrid service.
